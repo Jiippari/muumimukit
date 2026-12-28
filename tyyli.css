@@ -127,6 +127,8 @@ input[type=checkbox]:checked::after{transform:translateX(24px)}
 .kuvavalinta{display:flex;gap:8px;overflow-x:auto;padding:2px}.kuvavalinta:empty{display:none}.kuvahaku p:empty{display:none}
 .kuvavalinta button{flex:0 0 76px;height:76px;padding:4px;border:2px solid var(--viiva);border-radius:10px;background:#fff;color:#14213f;font:inherit;font-size:13px;display:grid;place-items:center;overflow:hidden}
 .kuvavalinta button[aria-pressed=true]{outline:3px solid var(--kelta,#ffd84a);border-color:#2350a8}.kuvavalinta img{max-width:100%;max-height:64px;object-fit:contain}
+.jo{border:2px solid var(--kelta,#ffd84a);border-radius:14px;padding:12px 14px}.jo .lista button:first-child{border-top:0}
+.ehdot{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0}.ehdot[hidden]{display:none}.ehdot button{width:auto;padding:8px 12px;font-size:15px;min-height:44px}
 .vaihto .kuva{background:#fff;height:92px;border-radius:8px;display:grid;place-items:center;padding:6px;overflow:hidden}
 .vaihto .kuva img{max-width:100%;max-height:80px;object-fit:contain}.vaihto .kuva svg{width:70px;height:56px}
 .vaihto b{display:block;font:600 19px/1.2 Fredoka,system-ui,sans-serif}

@@ -6,7 +6,7 @@
   const base64 = a => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
   const osoitteet = versio => ['tunnisteet.bin?v=' + versio, 'opencv.js?v=' + OPENCV];
   let kaynnistys = null, tyo = null, vertailijat = [], odottaa = null, jono = Promise.resolve();
-  const opitut = new Map();   // opetuksen id → kohde
+  const opitut = new Map(), viralliset = new Set();   // opetuksen id → kohde; kohteet, joiden virallinen kuva on jo vertailussa
 
   async function hae(osoite, edistyy) {
     const r = await fetch(osoite); if (!r.ok) throw new Error('Tunnistustietoja ei saatu ladattua.');
@@ -41,7 +41,7 @@
           if (v.tyyppi === 'virhe') { const e = new Error(v.viesti); ei(e); odottaa?.ei(e); } else odottaa?.ok(v);
         };
       });
-    })().catch(e => { tyo?.terminate(); vertailijat.forEach(w => w.terminate()); tyo = null; vertailijat = []; opitut.clear(); kaynnistys = null; throw e; });
+    })().catch(e => { tyo?.terminate(); vertailijat.forEach(w => w.terminate()); tyo = null; vertailijat = []; opitut.clear(); viralliset.clear(); kaynnistys = null; throw e; });
   }
 
   /* Opetetut tunnisteet: [{id, kohde, p, d}] base64-muodossa. Vain muutokset siirretään säikeille. */
@@ -56,12 +56,31 @@
     }
   }
 
+  /* Omien astioiden viralliset kuvat tunnisteiksi: [{kohde, kuva}]. Näin myös listalta tuotu kulho tunnistuu, vaikka sitä ei ole koskaan kuvattu. */
+  function asetaKuvat(lista) {
+    if (!vertailijat.length) return;
+    jono = jono.catch(() => {}).then(async () => {
+      const uudet = new Set(lista.map(x => x.kohde));
+      for (const k of [...viralliset]) if (!uudet.has(k)) { vertailijat.forEach(w => w.postMessage({ unohda: 'k:' + k })); viralliset.delete(k); }
+      for (const { kohde, kuva } of lista) {
+        if (viralliset.has(kohde)) continue;
+        const q = await kuvadata(kuva).then(piirteet).catch(() => null); if (!q || q.n < 60) continue;
+        vertailijat[viralliset.size % vertailijat.length].postMessage({ mukit: [{ i: 'k:' + kohde, n: q.n, d: q.d, p: q.p }] }); viralliset.add(kohde);
+      }
+    });
+  }
+  async function kuvadata(osoite) {
+    const i = new Image(); i.src = osoite; await i.decode(); const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }); c.width = i.naturalWidth; c.height = i.naturalHeight;
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(i, 0, 0); return x.getImageData(0, 0, c.width, c.height);
+  }
+  const piirteet = kuva => new Promise((ok, ei) => { odottaa = { ok, ei }; tyo.postMessage({ kuva }, [kuva.data.buffer]); });
+
   const kysy = (w, v) => new Promise((ok, ei) => { w.onmessage = e => ok(e.data); w.onerror = ei; w.postMessage(v); });
   async function tunnistaYksi(kuva) {
-    const q = await new Promise((ok, ei) => { odottaa = { ok, ei }; tyo.postMessage({ kuva }, [kuva.data.buffer]); });
+    const q = await piirteet(kuva);
     const osat = (await Promise.all(vertailijat.map(w => kysy(w, { n: q.n, d: q.d, p: q.p })))).flat(), kohteet = new Map();
     for (const x of osat) {
-      const opetus = x.i[0] === 'o' ? x.i.slice(2) : '', kohde = opetus ? opitut.get(opetus) : x.i, v = kohteet.get(kohde);
+      const opetus = x.i[0] === 'o' ? x.i.slice(2) : '', kohde = opetus ? opitut.get(opetus) : x.i[0] === 'k' ? x.i.slice(2) : x.i, v = kohteet.get(kohde);
       if (kohde && (!v || x.p > v.p)) kohteet.set(kohde, { kohde, p: x.p, opetus });
     }
     const tulos = [...kohteet.values()].sort((a, b) => b.p - a.p), paras = tulos[0]?.p || 0;
@@ -80,7 +99,7 @@
 
   /* Mukin nimi Google-haun otsikoista: otsikossa pitää olla kaikki nimen sanat; harvinaisemmat sanat ja oikea vuosi painavat enemmän. */
   function nimeaOtsikoista(otsikot, mukit) {
-    const sanat = s => (s.toLowerCase().match(/[a-zåäö]+|(?:19|20)\d\d/g) || []).map(w => w.replace('liila', 'lila'));
+    const sanat = s => (s.normalize('NFC').toLowerCase().match(/[a-zåäö]+|(?:19|20)\d\d/g) || []).map(w => w.replace('liila', 'lila'));
     const n = mukit.map(m => ({ kohde: m.kohde, q: new Set(sanat(m.nimi)), v: new Set(String(m.vuodet).match(/(?:19|20)\d\d/g) || []) })), pisteet = new Map();
     otsikot.forEach((t, r) => {
       const w = new Set(sanat(t));
@@ -91,10 +110,10 @@
   /* Ilmoituksen otsikosta ehdotus nimeksi: "Moomin Arabia Rakkaus kulho 15 cm 2020-2022 | Sokos" → { nimi: 'Rakkaus', vuodet: '2020–2022' } */
   const TURHAT = new Set('moomin moomins muumi muumit arabia arabian finland iittala muki mukit mug muumimuki kulho kulhot kulhoa muumikulho bowl lautanen muumilautanen plate purkki purnukka muumipurkki jar cm l dl ml kpl uusi käytetty tarralla'.split(' '));
   function nimiOtsikosta(otsikko) {
-    const t = String(otsikko).split(/ [|·] /)[0].replace(/\.{3}|…/g, ' '), v = /(?<!\d)((?:19|20)\d\d)(?:\s*([-–])\s*((?:19|20)\d\d)?)?(?!\d)/.exec(t);
+    const t = String(otsikko).normalize('NFC').split(/ [|·] /)[0].replace(/\.{3}|…/g, ' '), v = /(?<!\d)((?:19|20)\d\d)(?:\s*([-–])\s*((?:19|20)\d\d)?)?(?!\d)/.exec(t);
     const nimi = t.replace(v ? v[0] : '', ' ').replace(/[()[\],;:"”*]/g, ' ').split(/\s+/).filter(x => /[a-zåäö0-9]/i.test(x) && !TURHAT.has(x.toLowerCase()) && !/^\d+([.,x]\d+)*(cm|l|dl|ml)?$/i.test(x)).join(' ').slice(0, 80);
     return { nimi: nimi.charAt(0).toUpperCase() + nimi.slice(1), vuodet: v ? v[1] + (v[2] ? '–' + (v[3] || '') : '') : '' };
   }
-  g.Tunnistus = { esilataa, kaynnista, asetaOpetetut, tunnista, nimeaOtsikoista, nimiOtsikosta };
+  g.Tunnistus = { esilataa, kaynnista, asetaOpetetut, asetaKuvat, tunnista, nimeaOtsikoista, nimiOtsikosta };
 })(typeof self !== 'undefined' ? self : globalThis);
 if (typeof module !== 'undefined') module.exports = globalThis.Tunnistus;
