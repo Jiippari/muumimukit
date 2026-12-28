@@ -132,6 +132,40 @@ function haeTiedot(tunnus) {
   })().finally(() => haut.delete(tunnus)));
   return haut.get(tunnus);
 }
+/* Astian kuvan valinta Googlen kuvahausta. Samalla nimellä haetaan vain kerran. alku = valmis kuva, heti = hae heti, valittu = kutsutaan käyttäjän valinnasta. */
+const kuvahaut = new Map();
+function haeKuvat(nimi, tyyppi) {
+  const k = tyyppi + '|' + puhdas(nimi);
+  if (!kuvahaut.has(k)) kuvahaut.set(k, (async () => {
+    const v = await kutsu('haeKuvat', { nimi, tyyppi }, 60000), l = []; data.google = v.google;
+    for (const o of v.osumat) { const kuva = o.kuva && await pienenna(o.kuva).catch(() => ''); if (kuva) l.push({ ...o, kuva, tuote: await valkotausta(o.kuva).catch(() => false) }); }
+    return l.sort((a, b) => (b.varma && b.tuote) - (a.varma && a.tuote));   // tuotekuva ennen ilmoitusten ja kattausten kuvia
+  })().catch(e => { kuvahaut.delete(k); throw e; }));
+  return kuvahaut.get(k);
+}
+/* Tuotekuvassa on valkoinen tausta: ylä- ja alareunan kulmat ovat valkoisia (rajatussa kuvassa riittää kolme). */
+async function valkotausta(osoite) {
+  const i = new Image(); i.src = osoite; await i.decode(); const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }); c.width = c.height = 40; x.fillStyle = '#fff'; x.fillRect(0, 0, 40, 40); x.drawImage(i, 0, 0, 40, 40);
+  return [[1, 1], [38, 1], [1, 38], [38, 38]].filter(([a, b]) => Math.min(...x.getImageData(a, b, 1, 1).data.slice(0, 3)) > 238).length >= 3;
+}
+function kuvanvalinta({ alku = '', heti = false, nimi, tyyppi, valittu, loytyi }) {
+  const o = { kuva: alku, haku: Promise.resolve() }, iso = h('div', { luokka: 'esilla' }), rivi = h('div', { luokka: 'kuvavalinta', role: 'group', 'aria-label': 'Kuvat' }), teksti = h('p', { luokka: 'pieni vaimea', 'aria-live': 'polite' });
+  const aseta = (k, b = [...rivi.children].find(x => x.osuma === k)) => { o.kuva = k; iso.hidden = !k; iso.replaceChildren(kuvaElementti({ data: k, tyyppi: tyyppi() })); [...rivi.children].forEach(x => x.setAttribute('aria-pressed', x === b)); };
+  const nappiKuvalle = (kuva, nimi, ...sisalto) => { const b = h('button', { 'aria-label': nimi, title: nimi, onclick: () => { aseta(kuva, b); valittu?.(kuva); } }, ...sisalto); b.osuma = kuva; return b; };
+  const kerro = t => { teksti.textContent = t; }, jaljella = () => data.google?.jaljella || 0;
+  const hae = () => {
+    if (!nimi()) { kerro('Kirjoita ensin nimi.'); return; }
+    nappi.hidden = true; iso.hidden = false; kerro('Haen kuvaa Googlesta…');
+    o.haku = haeKuvat(nimi(), tyyppi()).then(l => {
+      const varma = l.find(x => x.varma); rivi.replaceChildren(...l.map(x => nappiKuvalle(x.kuva, x.otsikko, kuvaElementti({ data: x.kuva }))), ...(l.length && !valittu ? [nappiKuvalle('', 'Ei kuvaa', 'Ei kuvaa')] : []));
+      if (!valittu) aseta(varma?.kuva || ''); loytyi?.(l);
+      kerro(!l.length ? 'Kuvaa ei löytynyt. Voit tallentaa ilman sitä.' : valittu ? 'Valitse oikea kuva, niin tallennan sen.' : varma ? 'Väärä kuva? Valitse oikea.' : 'En ole varma kuvasta. Valitse oikea.');
+    }).catch(e => { aseta(o.kuva); kerro(e.message); nappi.hidden = !jaljella(); });
+  };
+  const nappi = h('button', { luokka: 'toinen', hidden: heti || !!alku || !jaljella(), onclick: hae }, 'Hae kuva Googlesta');
+  aseta(alku); if (heti && jaljella()) hae(); else if (heti) kerro('Kuvaa ei voi hakea, koska tämän kuun haut on käytetty.');
+  return Object.assign(o, { iso, osa: h('div', { luokka: 'napit kuvahaku' }, rivi, teksti, nappi) });
+}
 /* Kuvasta valkoiset reunat pois ja enintään 400 px, jotta se mahtuu Sheetin soluun. */
 async function pienenna(osoite) {
   const i = new Image(); i.src = osoite; await i.decode();
@@ -332,7 +366,10 @@ NAKYMAT.muki = ({ id }) => {
     poista.disabled = true; try { await kutsu('poista', { id }); await takaisin(); ilmoita(`${e.nimi} poistettu`); } catch (x) { virhe.textContent = x.message; poista.disabled = false; }
   } }, 'Poista kokoelmasta');
   if (e.tunnus && !e.kuva) haeTiedot(e.tunnus).then(t => t.kuva && kutsu('muokkaa', { id, muutokset: {}, kuva: t.kuva })).then(v => { if (v && nyt().d?.id === id) piirra(); }).catch(() => {});
-  return [ylapalkki(e.nimi), h('div', { luokka: 'esilla' }, kuvaElementti(e)), h('div', { luokka: 'sisus', style: 'padding-top:14px' },
+  const kuvaton = !e.tunnus && !e.kuva && kuvanvalinta({ nimi: () => esine(id)?.nimi, tyyppi: () => e.tyyppi, valittu: async kuva => {
+    try { await kutsu('muokkaa', { id, muutokset: {}, kuva }); kuvat.set(id, kuva); kanta.vie('kuvat', [[id, kuva]]); ilmoita('Kuva tallennettu'); if (nyt().d?.id === id) piirra(); } catch (x) { virhe.textContent = x.message; }
+  } });
+  return [ylapalkki(e.nimi), h('div', { luokka: 'esilla' }, kuvaElementti(e)), h('div', { luokka: 'sisus', style: 'padding-top:14px' }, kuvaton ? kuvaton.osa : null,
     h('p', { luokka: 'vaimea' }, [e.tyyppi !== 'muki' && TYYPIT[e.tyyppi], e.vuodet, e.hahmot].filter(Boolean).join(' · ')),
     e.lahja ? h('div', { luokka: 'napit' }, h('p', { luokka: 'tulos lahja', style: 'font-size:20px' }, kuvake('piilo'), 'Näkyy vain sinulle'), h('p', { luokka: 'pieni vaimea keski' }, `${data.toinen || 'Puoliso'} ei näe tätä kokoelmassa, haussa eikä arvossa.`), h('button', { luokka: 'paa', onclick: async x => { x.target.disabled = true; if (await tallenna({ lahja: false }, 'Lahja näkyy nyt molemmille')) piirra(); else x.target.disabled = false; } }, 'Merkitse annetuksi')) : null,
     hinta, linkit(e, osasto(e)), virhe,
@@ -473,10 +510,12 @@ NAKYMAT.tuntematon = d => {
   if (viimeKuva?.google) naytaGoogle(viimeKuva.google); else if (viimeKuva && jaljella) google.append(hae, ohje);   // takaisin palattaessa ei uutta hakua
   /* Kulhossa on usein sama kuvio kuin mukissa: nimi saadaan mukista ilman Googlea. */
   const sama = d.sama && kohde(d.sama), nimi = sama && sama.nimi.replace(/ 0,4 ?l\b|\s*\(.*?\)/g, ''), samat = sama ? omat.filter(e => puhdas(e.nimi) === puhdas(nimi)).map(e => kohde(e.kohde)) : [];
-  return [ylapalkki(d.vaara ? `Mikä ${S.muki} tämä on?` : `En tunnistanut ${S.mukia}`), h('div', { luokka: 'sisus' },
-    sama ? h('section', {}, h('h2', {}, `Sama kuvio on mukissa ${nimi}`), h('div', { luokka: 'lista' }, samat.map(m => mukiRivi(m, () => valitse(m.k))), h('button', { onclick: () => avaa('lisaa', { nimi, opeta: true }) }, h('span', {}, `Lisää ${S.muki} ${nimi}`), kuvake('lisaa')))) : null,
-    h('p', {}, mukit ? 'Käännä kahva oikealle ja kuvaa lähempää. Voit myös valita mukin nimellä, niin tunnistan sen ensi kerralla.' : `Kuvaa kuvio suoraan edestä ja läheltä. Kun kerrot kerran, mikä ${S.muki} kuvassa on, tunnistan sen ensi kerralla.`),
-    h('div', { luokka: 'napit' }, h('button', { luokka: 'paa', onclick: kameraan }, 'Kuvaa uudelleen'), h('button', { luokka: 'toinen', onclick: () => mukit || omat.length ? avaa('etsi', { q: '', opeta: true }) : avaa('lisaa', { opeta: true }) }, mukit ? 'Etsi nimellä' : 'Valitse tai lisää nimellä')), google)];
+  const lisaaSama = () => avaa('lisaa', { nimi, vuodet: sama.vuodet, mukista: true, haeKuva: true, opeta: true });
+  return [ylapalkki(sama ? 'Tunnistin kuvion' : d.vaara ? `Mikä ${S.muki} tämä on?` : `En tunnistanut ${S.mukia}`), h('div', { luokka: 'sisus' },
+    sama ? h('section', { luokka: 'napit' }, h('h2', {}, nimi), h('p', {}, samat.length ? 'Sama kuvio on mukissa. Onko tämä jo kokoelmassa?' : `Sama kuvio on mukissa. ${isoksi(S.muki)} saa nimen, vuodet ja kuvan valmiiksi.`),
+      samat.length ? h('div', { luokka: 'lista' }, samat.map(m => mukiRivi(m, () => valitse(m.k)))) : null, h('button', { luokka: 'paa', onclick: lisaaSama }, `Lisää uusi ${S.muki}`)) : null,
+    sama ? h('p', { luokka: 'pieni vaimea' }, 'Jos kuvio on väärä, kuvaa uudelleen tai valitse nimellä.') : h('p', {}, mukit ? 'Käännä kahva oikealle ja kuvaa lähempää. Voit myös valita mukin nimellä, niin tunnistan sen ensi kerralla.' : `Kuvaa kuvio suoraan edestä ja läheltä. Kun kerrot kerran, mikä ${S.muki} kuvassa on, tunnistan sen ensi kerralla.`),
+    h('div', { luokka: 'napit' }, h('button', { luokka: sama ? 'toinen' : 'paa', onclick: kameraan }, 'Kuvaa uudelleen'), h('button', { luokka: 'toinen', onclick: () => mukit || omat.length ? avaa('etsi', { q: '', opeta: true }) : avaa('lisaa', { opeta: true }) }, mukit ? 'Etsi nimellä' : 'Valitse tai lisää nimellä')), google)];
 };
 const mukiRivi = (m, onclick) => h('button', { onclick }, h('span', {}, m.nimi, h('small', {}, m.vuodet)), m.oma ? h('span', { luokka: 'tila on' }, 'On jo') : null);
 /* Käyttäjä kertoi, mikä muki kuvassa on: opetetaan se ja näytetään tulos. */
@@ -503,23 +542,26 @@ NAKYMAT.lisaa = d => {
   haku.then(t => { if (t?.kuva) kuva.replaceChildren(kuvaElementti({ data: t.kuva })); });
   const nimi = h('input', { type: 'text', maxlength: 80, value: d.nimi || '' }), vuodet = h('input', { type: 'text', maxlength: 40, placeholder: 'esim. 2010–2012', value: d.vuodet || '' }), tyyppi = h('select', {}, Object.values(TYYPIT).map(n => h('option', {}, n)));
   tyyppi.selectedIndex = Object.keys(TYYPIT).indexOf(OSASTOT[valinnat.osasto].uusi);
+  const kuvaosa = m ? null : kuvanvalinta({ alku: d.kuva, heti: !!d.haeKuva && !d.kuva, nimi: () => nimi.value.trim(), tyyppi: () => Object.keys(TYYPIT)[tyyppi.selectedIndex],
+    loytyi: l => { const v = l.filter(x => x.varma).map(x => Tunnistus.nimiOtsikosta(x.otsikko).vuodet).find(Boolean); if (v && !vuodet.value.trim()) vuodet.value = v; } });
   const tarra = h('input', { type: 'checkbox' }), kunto = h('select', {}, KUNNOT.map(k => h('option', {}, k || 'Ei merkitty'))), hinta = h('input', { type: 'text', inputmode: 'decimal', luokka: 'hintakentta' }), lahja = h('input', { type: 'checkbox' }), huom = h('textarea', { rows: 2, maxlength: 300 });
   if (m && osto.k === m.k && lukuna(osto.hinta)) { hinta.value = osto.hinta; tarra.checked = osto.luokka === 't'; if (osto.luokka === 'k') kunto.selectedIndex = KUNNOT.indexOf('Käytetty'); else if (osto.luokka === 'h') kunto.selectedIndex = KUNNOT.indexOf('Hyvä'); }
   const virhe = h('p', { luokka: 'virhe', 'aria-live': 'assertive' }), nappi = h('button', { luokka: 'paa', onclick: async () => {
     virhe.textContent = ''; if (!m && !nimi.value.trim()) { virhe.textContent = 'Kirjoita nimi.'; nimi.focus(); return; }
     nappi.disabled = true; nappi.textContent = 'Tallennetaan…';
     try {
+      await kuvaosa?.haku;
       const t = await haku || {}, tieto = { tarra: tarra.checked, kunto: KUNNOT[kunto.selectedIndex], ostohinta: hinta.value, lahja: lahja.checked, huom: huom.value };
-      const v = await kutsu('lisaa', { esine: m ? { ...tieto, nimi: m.nimi, vuodet: m.vuodet, tunnus: m.tunnus, hintaMin: t.hintaMin, hintaMax: t.hintaMax, hintaVuosi: t.hintaVuosi, hahmot: t.hahmot } : { ...tieto, nimi: nimi.value, vuodet: vuodet.value, tyyppi: Object.keys(TYYPIT)[tyyppi.selectedIndex] }, kuva: t.kuva || d.kuva || '' });
+      const v = await kutsu('lisaa', { esine: m ? { ...tieto, nimi: m.nimi, vuodet: m.vuodet, tunnus: m.tunnus, hintaMin: t.hintaMin, hintaMax: t.hintaMax, hintaVuosi: t.hintaVuosi, hahmot: t.hahmot } : { ...tieto, nimi: nimi.value, vuodet: vuodet.value, tyyppi: Object.keys(TYYPIT)[tyyppi.selectedIndex] }, kuva: t.kuva || kuvaosa?.kuva || '' });
       if (t.kuva && m) { kuvat.set(m.tunnus, t.kuva); kanta.vie('kuvat', [[m.tunnus, t.kuva]]); }
       if (!m && d.opeta) opetaKuvasta('e:' + v.lisatty);
       valinnat.osasto = osasto(esine(v.lisatty));
       valinnat.q = ''; valinnat.sarja = ''; await takaisin(); ilmoita(`${m ? m.nimi : nimi.value.trim()} lisätty kokoelmaan`);
     } catch (e) { virhe.textContent = e.message; nappi.disabled = false; nappi.textContent = 'Tallenna'; }
   } }, 'Tallenna');
-  return [ylapalkki('Lisää kokoelmaan'), d.kuva ? h('div', { luokka: 'esilla' }, kuvaElementti({ data: d.kuva })) : null, h('div', { luokka: 'sisus' },
+  return [ylapalkki('Lisää kokoelmaan'), kuvaosa && kuvaosa.iso, h('div', { luokka: 'sisus' }, kuvaosa && kuvaosa.osa,
     m ? h('div', { luokka: 'vaihto' }, h('div', { style: 'display:grid;grid-template-columns:112px 1fr;gap:14px;align-items:center' }, kuva, h('span', {}, h('b', {}, m.nimi), h('span', {}, m.vuodet))))
-      : h('div', { luokka: 'rivit' }, h('label', {}, h('span', {}, 'Nimi'), nimi), h('label', {}, h('span', {}, 'Vuodet'), vuodet), h('label', {}, h('span', {}, 'Astia'), tyyppi)),
+      : h('div', { luokka: 'rivit' }, h('label', {}, h('span', {}, 'Nimi'), nimi), h('label', {}, h('span', {}, 'Vuodet', d.mukista ? h('small', {}, 'Mukin vuodet, tarkista') : null), vuodet), h('label', {}, h('span', {}, 'Astia'), tyyppi)),
     h('div', {}, h('p', { luokka: 'vaimea', style: 'padding-bottom:8px' }, 'Nämä voi jättää tyhjäksi'), h('div', { luokka: 'rivit' }, h('label', {}, h('span', {}, 'Tarra tallella'), tarra), h('label', {}, h('span', {}, 'Kunto'), kunto), h('label', {}, h('span', {}, 'Ostohinta (€)'), hinta),
       h('label', {}, h('span', {}, 'Lahja', h('small', {}, `Piilota: ${data.toinen || 'puoliso'} ei näe tätä`)), lahja), h('label', { luokka: 'pysty' }, h('span', {}, 'Muistiinpano'), huom))),
     virhe, nappi)].filter(Boolean);
