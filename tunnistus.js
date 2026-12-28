@@ -108,10 +108,14 @@
     return [...pisteet].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]);
   }
   /* Ilmoituksen otsikosta ehdotus nimeksi: "Moomin Arabia Rakkaus kulho 15 cm 2020-2022 | Sokos" → { nimi: 'Rakkaus', vuodet: '2020–2022' } */
-  const TURHAT = new Set('moomin moomins muumi muumit arabia arabian finland iittala muki mukit mug muumimuki kulho kulhot kulhoa muumikulho bowl lautanen muumilautanen plate purkki purnukka muumipurkki jar cm l dl ml kpl uusi käytetty tarralla'.split(' '));
-  function nimiOtsikosta(otsikko) {
+  const TURHAT = new Set('moomin moomins muumi muumit arabia arabian finland iittala muki mukit mug muumimuki kulho kulhot kulhoa muumikulho bowl lautanen muumilautanen plate purkki purnukka muumipurkki jar cm l dl ml kpl uusi käytetty tarralla tarra muumimukit rahaksi mukify verkkokauppa verkkokauppa.com'.split(' '));
+  /* muut = saman haun muiden osumien otsikot: viivalla erotettu osa, jota ei ole missään muussa otsikossa, on kaupan nimi. */
+  function nimiOtsikosta(otsikko, muut = []) {
     const t = String(otsikko).normalize('NFC').split(/ [|·] /)[0].replace(/\.{3}|…/g, ' '), v = /(?<!\d)((?:19|20)\d\d)(?:\s*([-–])\s*((?:19|20)\d\d)?)?(?!\d)/.exec(t);
-    const nimi = t.replace(v ? v[0] : '', ' ').replace(/[()[\],;:"”*]/g, ' ').split(/\s+/).filter(x => /[a-zåäö0-9]/i.test(x) && !TURHAT.has(x.toLowerCase()) && !/^\d+([.,x]\d+)*(cm|l|dl|ml)?$/i.test(x)).join(' ').slice(0, 80);
+    const paljas = x => x.toLowerCase().replace(/^-+|-+$/g, ''), toiset = muut.filter(x => x !== otsikko).map(x => String(x).normalize('NFC').toLowerCase());
+    let osat = t.replace(v ? v[0] : '', ' ').split(/ [-–—+] /).map(o => o.replace(/[()[\],;:"”*]/g, ' ').split(/\s+/).filter(x => /[a-zåäö0-9]/i.test(x) && !TURHAT.has(paljas(x)) && !/^\d+([.,x]\d+)*(cm|l|dl|ml)?$/i.test(x))).filter(o => o.length);
+    const tutut = osat.filter(o => o.some(x => toiset.some(y => y.includes(paljas(x))))); if (tutut.length) osat = tutut;
+    const nimi = osat.flat().join(' ').replace(/^x | x$/gi, '').slice(0, 80);   // "Fazer x Moomin" → "Fazer"
     return { nimi: nimi.charAt(0).toUpperCase() + nimi.slice(1), vuodet: v ? v[1] + (v[2] ? '–' + (v[3] || '') : '') : '' };
   }
   g.Tunnistus = { esilataa, kaynnista, asetaOpetetut, asetaKuvat, tunnista, nimeaOtsikoista, nimiOtsikosta };
