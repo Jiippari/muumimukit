@@ -6,7 +6,7 @@
   const base64 = a => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
   const osoitteet = versio => ['tunnisteet.bin?v=' + versio, 'opencv.js?v=' + OPENCV];
   let kaynnistys = null, tyo = null, vertailijat = [], odottaa = null, jono = Promise.resolve();
-  const opitut = new Map(), viralliset = new Set();   // opetuksen id → kohde; kohteet, joiden virallinen kuva on jo vertailussa
+  const opitut = new Map(), viralliset = new Map();   // opetuksen id → kohde; kohde → sen kuva, joka on jo vertailussa
 
   async function hae(osoite, edistyy) {
     const r = await fetch(osoite); if (!r.ok) throw new Error('Tunnistustietoja ei saatu ladattua.');
@@ -60,12 +60,13 @@
   function asetaKuvat(lista) {
     if (!vertailijat.length) return;
     jono = jono.catch(() => {}).then(async () => {
-      const uudet = new Set(lista.map(x => x.kohde));
-      for (const k of [...viralliset]) if (!uudet.has(k)) { vertailijat.forEach(w => w.postMessage({ unohda: 'k:' + k })); viralliset.delete(k); }
+      const uudet = new Map(lista.map(x => [x.kohde, x.kuva]));
+      for (const [k, kuva] of [...viralliset]) if (uudet.get(k) !== kuva) {   // poistettu tai kuva vaihdettu
+        vertailijat.forEach(w => w.postMessage({ unohda: 'k:' + k })); viralliset.delete(k); }
       for (const { kohde, kuva } of lista) {
         if (viralliset.has(kohde)) continue;
         const q = await kuvadata(kuva).then(piirteet).catch(() => null); if (!q || q.n < 60) continue;
-        vertailijat[viralliset.size % vertailijat.length].postMessage({ mukit: [{ i: 'k:' + kohde, n: q.n, d: q.d, p: q.p }] }); viralliset.add(kohde);
+        vertailijat[viralliset.size % vertailijat.length].postMessage({ mukit: [{ i: 'k:' + kohde, n: q.n, d: q.d, p: q.p }] }); viralliset.set(kohde, kuva);
       }
     });
   }
