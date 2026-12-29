@@ -75,6 +75,9 @@
   }
   const piirteet = kuva => new Promise((ok, ei) => { odottaa = { ok, ei }; tyo.postMessage({ kuva }, [kuva.data.buffer]); });
 
+  /* Minkä mukien ja omien astioiden piirros valmiissa kuvassa on? Kaikki rajan ylittävät: opetettu oma kulho saa niin paljon pisteitä, että muki jäisi muuten pois. */
+  const kuviot = osoite => jono = jono.catch(() => {}).then(async () => (await tunnistaYksi(await kuvadata(osoite))).rajanYli);
+
   const kysy = (w, v) => new Promise((ok, ei) => { w.onmessage = e => ok(e.data); w.onerror = ei; w.postMessage(v); });
   async function tunnistaYksi(kuva) {
     const q = await piirteet(kuva);
@@ -84,7 +87,7 @@
       if (kohde && (!v || x.p > v.p)) kohteet.set(kohde, { kohde, p: x.p, opetus });
     }
     const tulos = [...kohteet.values()].sort((a, b) => b.p - a.p), paras = tulos[0]?.p || 0;
-    return { osumat: tulos.filter(x => x.p >= Math.max(RAJA, paras * 0.3)).slice(0, 4), paras, q };
+    return { osumat: tulos.filter(x => x.p >= Math.max(RAJA, paras * 0.3)).slice(0, 4), rajanYli: tulos.filter(x => x.p >= RAJA).map(x => x.kohde), paras, q };
   }
   /* Yrittää kolmella rajauksella. teeKuva(osuus) palauttaa ImageDatan. */
   function tunnista(teeKuva) {
@@ -107,6 +110,13 @@
     });
     return [...pisteet].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]);
   }
+  /* Voivatko samannimiset astiat olla sama versio? "2014–2022" ja "2023–" eivät, tuntematon vuosi voi olla mikä vain. Pieni ero on kirjaustavasta. */
+  function samatVuodet(x, y) {
+    const [p, q] = [x, y].map(v => { const n = (String(v || '').match(/(?:19|20)\d\d/g) || []).map(Number); return n.length ? { a: Math.min(...n), b: /\d\s*[-–]\s*$/.test(v) ? Infinity : Math.max(...n) } : null; });
+    if (!p || !q) return true;
+    if (p.b === Infinity && q.b === Infinity) return Math.abs(p.a - q.a) <= 1;
+    const yhteisia = Math.min(p.b, q.b) - Math.max(p.a, q.a) + 1; return yhteisia > 0 && 2 * yhteisia >= Math.min(p.b - p.a, q.b - q.a) + 1;
+  }
   /* Ilmoituksen otsikosta ehdotus nimeksi: "Moomin Arabia Rakkaus kulho 15 cm 2020-2022 | Sokos" → { nimi: 'Rakkaus', vuodet: '2020–2022' } */
   const TURHAT = new Set('moomin moomins muumi muumit arabia arabian finland iittala muki mukit mug muumimuki kulho kulhot kulhoa muumikulho bowl lautanen muumilautanen plate purkki purnukka muumipurkki jar cm l dl ml kpl uusi käytetty tarralla tarra muumimukit rahaksi mukify verkkokauppa verkkokauppa.com'.split(' '));
   /* muut = saman haun muiden osumien otsikot: viivalla erotettu osa, jota ei ole missään muussa otsikossa, on kaupan nimi. */
@@ -118,6 +128,6 @@
     const nimi = osat.flat().join(' ').replace(/^x | x$/gi, '').slice(0, 80);   // "Fazer x Moomin" → "Fazer"
     return { nimi: nimi.charAt(0).toUpperCase() + nimi.slice(1), vuodet: v ? v[1] + (v[2] ? '–' + (v[3] || '') : '') : '' };
   }
-  g.Tunnistus = { esilataa, kaynnista, asetaOpetetut, asetaKuvat, tunnista, nimeaOtsikoista, nimiOtsikosta };
+  g.Tunnistus = { esilataa, kaynnista, asetaOpetetut, asetaKuvat, tunnista, kuviot, nimeaOtsikoista, nimiOtsikosta, samatVuodet };
 })(typeof self !== 'undefined' ? self : globalThis);
 if (typeof module !== 'undefined') module.exports = globalThis.Tunnistus;
